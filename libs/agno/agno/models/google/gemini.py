@@ -1222,6 +1222,29 @@ class Gemini(Model):
         if len(function_call_results) > 0:
             messages.extend(function_call_results)
 
+    @staticmethod
+    def _url_citations_from_grounding_chunks(chunks: Optional[List[Any]]) -> List[UrlCitation]:
+        """Extract UrlCitations from Gemini grounding chunks.
+
+        Web Search sources arrive under ``chunk.web``. Vertex AI Search and other
+        retrieval tools put sources under ``chunk.retrieved_context``. Repeated
+        retrieved_context URIs are de-duplicated, matching url_context handling.
+        """
+        citations_urls: List[UrlCitation] = []
+        for chunk in chunks or []:
+            if not chunk:
+                continue
+            web = chunk.web
+            if web and web.uri:
+                citations_urls.append(UrlCitation(url=web.uri, title=web.title))
+                continue
+            retrieved = chunk.retrieved_context
+            if retrieved and retrieved.uri:
+                existing_urls = [citation.url for citation in citations_urls]
+                if retrieved.uri not in existing_urls:
+                    citations_urls.append(UrlCitation(url=retrieved.uri, title=retrieved.title))
+        return citations_urls
+
     def _parse_provider_response(self, response: GenerateContentResponse, **kwargs) -> ModelResponse:
         """
         Parse the Gemini response into a ModelResponse.
@@ -1344,16 +1367,7 @@ class Gemini(Model):
 
                 chunks = grounding_metadata.grounding_chunks or []
                 web_search_queries = grounding_metadata.web_search_queries or []
-                for chunk in chunks:
-                    if not chunk:
-                        continue
-                    web = chunk.web
-                    if not web:
-                        continue
-                    uri = web.uri
-                    title = web.title
-                    if uri:
-                        citations_urls.append(UrlCitation(url=uri, title=title))
+                citations_urls.extend(self._url_citations_from_grounding_chunks(chunks))
 
             # Handle URLs from URL context tool
             if (
@@ -1497,16 +1511,7 @@ class Gemini(Model):
                 citations.search_queries = grounding_metadata.web_search_queries or []
                 # Extract url and title
                 chunks = grounding_metadata.grounding_chunks or []
-                for chunk in chunks:
-                    if not chunk:
-                        continue
-                    web = chunk.web
-                    if not web:
-                        continue
-                    uri = web.uri
-                    title = web.title
-                    if uri:
-                        citations.urls.append(UrlCitation(url=uri, title=title))
+                citations.urls.extend(self._url_citations_from_grounding_chunks(chunks))
 
             # Handle URLs from URL context tool
             if (
